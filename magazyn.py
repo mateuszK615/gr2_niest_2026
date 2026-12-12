@@ -27,7 +27,7 @@ def generuj_towary(seed: int = 42) -> pd.DataFrame:
 
 
 def przyjecie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
-    """Rejestruje dostawę (przyjęcie) n sztuk towaru do magazynu."""
+    """Rejestruje dostawę (przyjęcie) n sztuk towaru do magazynu i zwraca nowy DataFrame."""
     nazwa_czysta = nazwa.strip()
     if not nazwa_czysta:
         raise ValueError("Nazwa towaru nie może być pusta.")
@@ -48,7 +48,7 @@ def przyjecie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
 
 
 def wydanie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
-    """Rejestruje wydanie n sztuk towaru z magazynu."""
+    """Rejestruje wydanie n sztuk towaru z magazynu i zwraca nowy DataFrame."""
     nazwa_czysta = nazwa.strip()
     if not nazwa_czysta:
         raise ValueError("Nazwa towaru nie może być pusta.")
@@ -83,8 +83,19 @@ def realizuj_ruch_magazynowy(
     raise ValueError(f"Nieznany typ operacji magazynowej: {typ_operacji}")
 
 
+def pobierz_stan_towaru(df: pd.DataFrame, nazwa: str) -> int | None:
+    """Zwraca bieżący stan towaru lub None, jeśli towaru nie ma w tabeli."""
+    nazwa_czysta = nazwa.strip().lower()
+    if not nazwa_czysta or df.empty:
+        return None
+    maska = df["nazwa"].str.lower() == nazwa_czysta
+    if not maska.any():
+        return None
+    return int(df.loc[maska, "liczba"].iloc[0])
+
+
 def podsumowanie_magazynu(df: pd.DataFrame, prog_niski: int = 15) -> dict[str, int]:
-    """Zwraca podstawowe statystyki stanów magazynowych."""
+    """Zwraca kluczowe statystyki stanów magazynowych."""
     if df.empty:
         return {
             "laczna_liczba": 0,
@@ -108,7 +119,7 @@ def filtruj_i_sortuj_towary(
     prog_niski: int = 15,
     sortowanie: str = "Nazwa (A-Z)",
 ) -> pd.DataFrame:
-    """Filtruje i sortuje tabelę towarów bez mutacji wejściowego DataFrame."""
+    """Filtruje i sortuje tabelę towarów bez modyfikacji oryginału."""
     wynik = df.copy()
     fraza_czysta = fraza.strip().lower()
 
@@ -130,22 +141,29 @@ def filtruj_i_sortuj_towary(
     return wynik.reset_index(drop=True)
 
 
+def tabela_z_statusem(df: pd.DataFrame, prog_niski: int = 15) -> pd.DataFrame:
+    """Buduje pomocniczą tabelę prezentacyjną ze statusem zapasu (nie zmienia bazowego df)."""
+    kopia = df.copy()
+    if kopia.empty:
+        kopia["status"] = pd.Series(dtype="str")
+        return kopia
+
+    def _status(liczba: int) -> str:
+        if liczba == 0:
+            return "BRAK (0 szt.)"
+        if liczba <= prog_niski:
+            return "NISKI STAN"
+        return "OK"
+
+    kopia["status"] = kopia["liczba"].apply(lambda x: _status(int(x)))
+    return kopia
+
+
 def usun_pozycje_zerowe(df: pd.DataFrame) -> pd.DataFrame:
     """Zwraca nowy DataFrame bez wierszy, których stan wynosi dokładnie 0."""
     wynik = df[df["liczba"] > 0].copy()
     wynik["liczba"] = wynik["liczba"].astype(int)
     return wynik.reset_index(drop=True)
-
-
-def pobierz_stan_towaru(df: pd.DataFrame, nazwa: str) -> int | None:
-    """Zwraca bieżący stan towaru lub None, jeśli towaru nie ma w tabeli."""
-    nazwa_czysta = nazwa.strip().lower()
-    if not nazwa_czysta or df.empty:
-        return None
-    maska = df["nazwa"].str.lower() == nazwa_czysta
-    if not maska.any():
-        return None
-    return int(df.loc[maska, "liczba"].iloc[0])
 
 
 def generuj_paragon_tekst(
@@ -160,20 +178,45 @@ def generuj_paragon_tekst(
     teraz = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     kod_ruchu = "PZ / DOSTAWA" if "Dostawa" in typ_operacji else "WZ / WYDANIE"
     linie = [
-        "==========================================",
-        "      MAGAZYN TOWARÓW SPOŻYWCZYCH",
-        "   POTWIERDZENIE OPERACJI MAGAZYNOWEJ",
-        "==========================================",
-        f"Nr dokumentu : {nr_dokumentu}",
-        f"Data/czas    : {teraz}",
-        f"Typ ruchu    : {kod_ruchu}",
-        "------------------------------------------",
-        f"Towar        : {nazwa_towaru.strip()}",
-        f"Ilość        : {int(ilosc)} szt.",
-        f"Stan po ruch.: {int(stan_po_operacji)} szt.",
-        "------------------------------------------",
-        f"Łącznie w mag.: {int(laczna_liczba_w_magazynie)} szt.",
-        "Tryb pamięci : Etap 1 (sesja Streamlit)",
-        "==========================================",
+        "==================================================",
+        "           MAGAZYN TOWARÓW SPOŻYWCZYCH",
+        "       POTWIERDZENIE OPERACJI MAGAZYNOWEJ",
+        "==================================================",
+        f"Nr dokumentu  : {nr_dokumentu}",
+        f"Data i czas   : {teraz}",
+        f"Typ ruchu     : {kod_ruchu}",
+        "--------------------------------------------------",
+        f"Towar         : {nazwa_towaru.strip()}",
+        f"Ilość         : {int(ilosc)} szt.",
+        f"Stan po ruchu : {int(stan_po_operacji)} szt.",
+        "--------------------------------------------------",
+        f"Razem w mag.  : {int(laczna_liczba_w_magazynie)} szt.",
+        "Tryb działania: Pamięć sesji (bez zapisu na dysk)",
+        "==================================================",
     ]
+    return "\n".join(linie)
+
+
+def generuj_raport_magazynu_tekst(df: pd.DataFrame, prog_niski: int = 15) -> str:
+    """Generuje w pamięci kompletny raport stanu magazynu spożywczego."""
+    teraz = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    stats = podsumowanie_magazynu(df, prog_niski=prog_niski)
+    linie = [
+        "==================================================",
+        "     RAPORT BIEŻĄCEGO STANU MAGAZYNU SPOŻYWCZEGO",
+        "==================================================",
+        f"Wygenerowano  : {teraz}",
+        f"Łącznie sztuk : {stats['laczna_liczba']} szt.",
+        f"Liczba pozycji: {stats['liczba_pozycji']}",
+        f"Niski stan    : {stats['pozycje_niskie']} (próg <= {prog_niski} szt.)",
+        f"Stan zerowy   : {stats['pozycje_zerowe']}",
+        "--------------------------------------------------",
+        "POZYCJE MAGAZYNOWE:",
+    ]
+    if df.empty:
+        linie.append("  (Magazyn pusty)")
+    else:
+        for _, wiersz in df.iterrows():
+            linie.append(f"  - {wiersz['nazwa']}: {int(wiersz['liczba'])} szt.")
+    linie.append("==================================================")
     return "\n".join(linie)
