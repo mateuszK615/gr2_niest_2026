@@ -1,3 +1,4 @@
+from datetime import datetime
 import random
 import pandas as pd
 
@@ -92,26 +93,22 @@ def podsumowanie_magazynu(df: pd.DataFrame, prog_niski: int = 15) -> dict[str, i
             "pozycje_niskie": 0,
         }
 
-    laczna_liczba = int(df["liczba"].sum())
-    liczba_pozycji = int(len(df))
-    pozycje_zerowe = int((df["liczba"] == 0).sum())
-    pozycje_niskie = int(((df["liczba"] > 0) & (df["liczba"] <= prog_niski)).sum())
-
     return {
-        "laczna_liczba": laczna_liczba,
-        "liczba_pozycji": liczba_pozycji,
-        "pozycje_zerowe": pozycje_zerowe,
-        "pozycje_niskie": pozycje_niskie,
+        "laczna_liczba": int(df["liczba"].sum()),
+        "liczba_pozycji": int(len(df)),
+        "pozycje_zerowe": int((df["liczba"] == 0).sum()),
+        "pozycje_niskie": int(((df["liczba"] > 0) & (df["liczba"] <= prog_niski)).sum()),
     }
 
 
-def filtruj_towary(
+def filtruj_i_sortuj_towary(
     df: pd.DataFrame,
     fraza: str = "",
     tylko_niskie_lub_zero: bool = False,
     prog_niski: int = 15,
+    sortowanie: str = "Nazwa (A-Z)",
 ) -> pd.DataFrame:
-    """Filtruje tabelę towarów po frazie oraz progu niskiego/zerowego stanu."""
+    """Filtruje i sortuje tabelę towarów bez mutacji wejściowego DataFrame."""
     wynik = df.copy()
     fraza_czysta = fraza.strip().lower()
 
@@ -121,6 +118,15 @@ def filtruj_towary(
     if tylko_niskie_lub_zero:
         wynik = wynik[wynik["liczba"] <= prog_niski]
 
+    if sortowanie == "Nazwa (A-Z)":
+        wynik = wynik.sort_values(by="nazwa", ascending=True, key=lambda s: s.str.lower())
+    elif sortowanie == "Nazwa (Z-A)":
+        wynik = wynik.sort_values(by="nazwa", ascending=False, key=lambda s: s.str.lower())
+    elif sortowanie == "Liczba (rosnąco)":
+        wynik = wynik.sort_values(by=["liczba", "nazwa"], ascending=[True, True])
+    elif sortowanie == "Liczba (malejąco)":
+        wynik = wynik.sort_values(by=["liczba", "nazwa"], ascending=[False, True])
+
     return wynik.reset_index(drop=True)
 
 
@@ -129,3 +135,45 @@ def usun_pozycje_zerowe(df: pd.DataFrame) -> pd.DataFrame:
     wynik = df[df["liczba"] > 0].copy()
     wynik["liczba"] = wynik["liczba"].astype(int)
     return wynik.reset_index(drop=True)
+
+
+def pobierz_stan_towaru(df: pd.DataFrame, nazwa: str) -> int | None:
+    """Zwraca bieżący stan towaru lub None, jeśli towaru nie ma w tabeli."""
+    nazwa_czysta = nazwa.strip().lower()
+    if not nazwa_czysta or df.empty:
+        return None
+    maska = df["nazwa"].str.lower() == nazwa_czysta
+    if not maska.any():
+        return None
+    return int(df.loc[maska, "liczba"].iloc[0])
+
+
+def generuj_paragon_tekst(
+    nr_dokumentu: str,
+    typ_operacji: str,
+    nazwa_towaru: str,
+    ilosc: int,
+    stan_po_operacji: int,
+    laczna_liczba_w_magazynie: int,
+) -> str:
+    """Buduje w pamięci treść paragonu / potwierdzenia ruchu magazynowego."""
+    teraz = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    kod_ruchu = "PZ / DOSTAWA" if "Dostawa" in typ_operacji else "WZ / WYDANIE"
+    linie = [
+        "==========================================",
+        "      MAGAZYN TOWARÓW SPOŻYWCZYCH",
+        "   POTWIERDZENIE OPERACJI MAGAZYNOWEJ",
+        "==========================================",
+        f"Nr dokumentu : {nr_dokumentu}",
+        f"Data/czas    : {teraz}",
+        f"Typ ruchu    : {kod_ruchu}",
+        "------------------------------------------",
+        f"Towar        : {nazwa_towaru.strip()}",
+        f"Ilość        : {int(ilosc)} szt.",
+        f"Stan po ruch.: {int(stan_po_operacji)} szt.",
+        "------------------------------------------",
+        f"Łącznie w mag.: {int(laczna_liczba_w_magazynie)} szt.",
+        "Tryb pamięci : Etap 1 (sesja Streamlit)",
+        "==========================================",
+    ]
+    return "\n".join(linie)
