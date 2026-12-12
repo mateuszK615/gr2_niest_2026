@@ -1,16 +1,33 @@
 import streamlit as st
-from magazyn import generuj_towary, realizuj_ruch_magazynowy
+from magazyn import (
+    filtruj_towary,
+    generuj_towary,
+    podsumowanie_magazynu,
+    realizuj_ruch_magazynowy,
+    usun_pozycje_zerowe,
+)
 
 st.set_page_config(page_title="Magazyn Spożywczy", layout="centered")
 st.title("Magazyn Towarów Spożywczych")
-st.caption("Etap 1: ewidencja stanów w pamięci sesji (dostawy i wydania).")
+st.caption("Etap 1 (rozbudowany): ewidencja w pamięci sesji, filtry i podsumowanie.")
 
-# Inicjalizacja danych raz na sesję użytkownika
+# Inicjalizacja stanu sesji tylko raz
 if "towary" not in st.session_state:
     st.session_state["towary"] = generuj_towary(seed=42)
 
 if "historia_ruchow" not in st.session_state:
     st.session_state["historia_ruchow"] = []
+
+# Ustawienie progu niskiego stanu
+prog_niski = st.slider("Próg alertu niskiego stanu (szt.)", min_value=1, max_value=30, value=15)
+
+# Wskaźniki podsumowania
+statystyki = podsumowanie_magazynu(st.session_state["towary"], prog_niski=prog_niski)
+kol1, kol2, kol3, kol4 = st.columns(4)
+kol1.metric("Łącznie sztuk", statystyki["laczna_liczba"])
+kol2.metric("Pozycji w tabeli", statystyki["liczba_pozycji"])
+kol3.metric("Niski stan", statystyki["pozycje_niskie"])
+kol4.metric("Stan zerowy (0)", statystyki["pozycje_zerowe"])
 
 # Formularz rejestracji dostawy lub wydania
 with st.form("formularz_ruchu", clear_on_submit=True):
@@ -42,15 +59,40 @@ if zatwierdz:
     except ValueError as blad:
         st.error(str(blad))
 
-# Wyświetlenie aktualnej tabeli stanów
+# Filtrowanie i akcje porządkowe w pamięci sesji
 st.subheader("Aktualny stan magazynu")
-st.dataframe(
+col_f1, col_f2 = st.columns([2, 1])
+with col_f1:
+    fraza_szukania = st.text_input("Szukaj towaru", placeholder="np. mleko, mąka, 1 kg...")
+with col_f2:
+    tylko_niskie = st.checkbox("Tylko niski / zerowy stan", value=False)
+
+widok_df = filtruj_towary(
     st.session_state["towary"],
+    fraza=fraza_szukania,
+    tylko_niskie_lub_zero=tylko_niskie,
+    prog_niski=prog_niski,
+)
+
+st.dataframe(
+    widok_df,
     use_container_width=True,
     hide_index=True,
 )
 
-# Podgląd ostatnich operacji dostaw i wydań w bieżącej sesji
+col_a1, col_a2 = st.columns(2)
+with col_a1:
+    if st.button("Usuń pozycje ze stanem 0"):
+        st.session_state["towary"] = usun_pozycje_zerowe(st.session_state["towary"])
+        st.rerun()
+
+with col_a2:
+    if st.button("Resetuj magazyn (seed=42)"):
+        st.session_state["towary"] = generuj_towary(seed=42)
+        st.session_state["historia_ruchow"] = []
+        st.rerun()
+
+# Podgląd ostatnich operacji w sesji
 if st.session_state["historia_ruchow"]:
     st.subheader("Ostatnie dostawy i wydania (bieżąca sesja)")
     for wpis in st.session_state["historia_ruchow"][:5]:
